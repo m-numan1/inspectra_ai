@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import '../app_state.dart';
+import '../services/api_service.dart';
 import '../theme.dart';
+import 'main_layout.dart';
 
 class UploadPage extends StatefulWidget {
   const UploadPage({super.key});
@@ -17,56 +20,190 @@ class _UploadPageState extends State<UploadPage>
   final TextEditingController _localPathController = TextEditingController();
   final TextEditingController _githubUrlController = TextEditingController();
 
-  bool _isAnalyzing = false;
-  bool _showLocalProjectInfo = false;
-  bool _showGithubProjectInfo = false;
+  bool _isSubmitting = false;
+  bool _isPolling = false;
+  String _statusMessage = '';
+  String _statusState = 'idle'; // idol | running | completed | failed
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-    // Pre-fill if coming from landing page file picker
     if (AppState.selectedUploadPath != null) {
       _localPathController.text = AppState.selectedUploadPath!;
+    }
+    if (AppState.githubRepoUrl != null) {
+      _githubUrlController.text = AppState.githubRepoUrl!;
     }
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _tabController.dispose();
     _localPathController.dispose();
     _githubUrlController.dispose();
     super.dispose();
   }
 
-  void _onAnalyzeStarted() {
+  Future<void> _pickDirectory() async {
+    try {
+      final result = await FilePicker.platform.getDirectoryPath();
+      if (result != null && mounted) {
+        setState(() {
+          _localPathController.text = result;
+          AppState.selectedUploadPath = result;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        _showToast(
+          'Folder picking is not supported on web. Please type the absolute path manually.',
+          isError: true,
+        );
+      }
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting || _isPolling) return;
+
+    final isGithub = _tabController.index == 1;
+    final path = isGithub
+        ? _githubUrlController.text.trim()
+        : _localPathController.text.trim();
+
+    if (path.isEmpty) {
+      _showToast(
+        isGithub
+            ? 'Please enter a GitHub repository URL.'
+            : 'Please enter or pick a project folder.',
+        isError: true,
+      );
+      return;
+    }
+
     setState(() {
-      _isAnalyzing = true;
+      _isSubmitting = true;
+      _statusState = 'running';
+      _statusMessage = isGithub
+          ? 'Cloning repository...'
+          : 'Processing project...';
     });
 
-    // Mock API call delay
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) {
-        setState(() {
-          _isAnalyzing = false;
-          if (_tabController.index == 0) {
-            _showLocalProjectInfo = true;
-          } else {
-            _showGithubProjectInfo = true;
-          }
-        });
+    try {
+      final source = isGithub ? 'github' : 'local';
+      final result = await ApiService.handleGithub(path, source);
+
+      if (!mounted) return;
+
+      final taskId = result['task_id']?.toString();
+      final clonedPath =
+          result['cloned_path']?.toString() ??
+          result['path']?.toString() ??
+          path;
+
+      AppState.clonedPath = clonedPath;
+      if (isGithub) {
+        AppState.githubRepoUrl = path;
+      } else {
+        AppState.selectedUploadPath = path;
+      }
+
+      setState(() {
+        _isSubmitting = false;
+        _statusMessage = taskId != null
+            ? 'Processing... waiting for completion.'
+            : 'Project ready!';
+      });
+
+      if (taskId != null) {
+        AppState.uploadTaskId = taskId;
+        _startPolling(taskId);
+      } else {
+        // No polling needed — immediately go to preprocessing
+        _onUploadComplete();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _statusState = 'failed';
+        _statusMessage = _errorMsg(e);
+      });
+      _showToast(_errorMsg(e), isError: true);
+    }
+  }
+
+  void _startPolling(String taskId) {
+    setState(() => _isPolling = true);
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+      try {
+        final status = await ApiService.getUploadStatus(taskId);
+        if (!mounted) return;
+        final s = status['status']?.toString() ?? '';
+        final msg = status['message']?.toString() ?? s;
+
+        setState(() => _statusMessage = msg.isNotEmpty ? msg : 'Processing...');
+
+        if (s == 'completed') {
+          _pollTimer?.cancel();
+          final cp = status['cloned_path']?.toString();
+          if (cp != null) AppState.clonedPath = cp;
+          setState(() {
+            _isPolling = false;
+            _statusState = 'completed';
+          });
+          _onUploadComplete();
+        } else if (s == 'failed') {
+          _pollTimer?.cancel();
+          final err = status['error']?.toString() ?? 'Upload failed.';
+          setState(() {
+            _isPolling = false;
+            _statusState = 'failed';
+            _statusMessage = err;
+          });
+          _showToast(err, isError: true);
+        }
+      } catch (_) {
+        // keep polling on transient errors
       }
     });
   }
 
-  Future<void> _pickDirectory() async {
-    final result = await FilePicker.platform.getDirectoryPath();
-    if (result != null && mounted) {
-      setState(() {
-        _localPathController.text = result;
-        AppState.selectedUploadPath = result;
-      });
-    }
+  void _onUploadComplete() {
+    _showToast('Project loaded successfully!', isError: false);
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (mounted) MainLayout.of(context)?.navigateTo(2);
+    });
+  }
+
+  String _errorMsg(Object e) {
+    if (e is ApiException) return e.message;
+    return e.toString().replaceFirst('Exception: ', '');
+  }
+
+  void _showToast(String message, {required bool isError}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            Icon(
+              isError ? Icons.error_outline : Icons.check_circle,
+              color: Colors.white,
+              size: 18,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(message)),
+          ],
+        ),
+        backgroundColor: isError ? AppTheme.error : AppTheme.success,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   @override
@@ -84,9 +221,9 @@ class _UploadPageState extends State<UploadPage>
             ),
           ),
           const SizedBox(height: 12),
-          Text(
+          const Text(
             'Choose where we should analyze your codebase from.',
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 16),
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 16),
           ),
           const SizedBox(height: 32),
           Container(
@@ -113,7 +250,6 @@ class _UploadPageState extends State<UploadPage>
                   ],
                 ),
                 const SizedBox(height: 32),
-                // Use a listener to rebuild when tab changes
                 AnimatedBuilder(
                   animation: _tabController,
                   builder: (context, _) {
@@ -125,16 +261,23 @@ class _UploadPageState extends State<UploadPage>
               ],
             ),
           ),
+
+          // Polling/status card
+          if (_statusState != 'idle') ...[
+            const SizedBox(height: 24),
+            _buildStatusCard(),
+          ],
+
           const SizedBox(height: 32),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               SizedBox(
-                width: 200,
+                width: 220,
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: _isAnalyzing ? null : _onAnalyzeStarted,
-                  child: _isAnalyzing
+                  onPressed: _isSubmitting || _isPolling ? null : _submit,
+                  child: _isSubmitting || _isPolling
                       ? const SizedBox(
                           width: 24,
                           height: 24,
@@ -161,11 +304,50 @@ class _UploadPageState extends State<UploadPage>
     );
   }
 
+  Widget _buildStatusCard() {
+    Color color = AppTheme.primary;
+    if (_statusState == 'completed') color = AppTheme.success;
+    if (_statusState == 'failed') color = AppTheme.error;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          if (_isPolling || _isSubmitting)
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2, color: color),
+            )
+          else
+            Icon(
+              _statusState == 'completed'
+                  ? Icons.check_circle
+                  : Icons.error_outline,
+              color: color,
+              size: 18,
+            ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              _statusMessage,
+              style: TextStyle(color: color, fontWeight: FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildLocalUploadTab() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Drag and Drop Zone Mockup
         GestureDetector(
           onTap: _pickDirectory,
           child: Container(
@@ -208,7 +390,6 @@ class _UploadPageState extends State<UploadPage>
           ],
         ),
         const SizedBox(height: 24),
-        // Path input + browse button on same row
         Row(
           children: [
             Expanded(
@@ -234,6 +415,7 @@ class _UploadPageState extends State<UploadPage>
                     borderSide: const BorderSide(color: AppTheme.primary),
                   ),
                 ),
+                onChanged: (v) => AppState.selectedUploadPath = v.trim(),
               ),
             ),
             const SizedBox(width: 12),
@@ -250,10 +432,6 @@ class _UploadPageState extends State<UploadPage>
             ),
           ],
         ),
-        if (_showLocalProjectInfo) ...[
-          const SizedBox(height: 24),
-          _buildLocalProjectInfoCard(),
-        ],
       ],
     );
   }
@@ -307,10 +485,6 @@ class _UploadPageState extends State<UploadPage>
             );
           },
         ),
-        if (_showGithubProjectInfo) ...[
-          const SizedBox(height: 24),
-          _buildGithubProjectInfoCard(),
-        ],
       ],
     );
   }
@@ -350,110 +524,6 @@ class _UploadPageState extends State<UploadPage>
           borderRadius: BorderRadius.circular(8),
           borderSide: const BorderSide(color: AppTheme.primary),
         ),
-      ),
-    );
-  }
-
-  Widget _buildLocalProjectInfoCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppTheme.success.withValues(alpha: 0.1),
-        border: Border.all(color: AppTheme.success.withValues(alpha: 0.5)),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Wrap(
-        spacing: 32,
-        runSpacing: 12,
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.check_circle, color: AppTheme.success, size: 20),
-                  SizedBox(width: 8),
-                  Text(
-                    'Project Detected Successfully',
-                    style: TextStyle(
-                      color: AppTheme.success,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text('Language: Python 🐍', style: AppTheme.codeFont),
-              Text('Total files: 142', style: AppTheme.codeFont),
-            ],
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Existing tests: 12', style: AppTheme.codeFont),
-              Text('Project size: 4.2 MB', style: AppTheme.codeFont),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildGithubProjectInfoCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppTheme.primary.withValues(alpha: 0.1),
-        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.5)),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Wrap(
-        spacing: 32,
-        runSpacing: 12,
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    FontAwesomeIcons.github,
-                    color: AppTheme.primary,
-                    size: 20,
-                  ),
-                  SizedBox(width: 8),
-                  Text(
-                    'Repository Fetched',
-                    style: TextStyle(
-                      color: AppTheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'user/repo-name',
-                style: AppTheme.codeFont.copyWith(fontWeight: FontWeight.bold),
-              ),
-              Text('Language: JavaScript 🟨', style: AppTheme.codeFont),
-            ],
-          ),
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('⭐ 128 Stars', style: TextStyle(color: AppTheme.warning)),
-              Text(
-                'Last commit: 2 hours ago',
-                style: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }

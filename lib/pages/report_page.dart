@@ -1,5 +1,6 @@
-import 'dart:math';
 import 'package:flutter/material.dart';
+import '../services/mock_api_service.dart';
+import '../app_state.dart';
 import '../theme.dart';
 
 class ReportPage extends StatefulWidget {
@@ -11,275 +12,489 @@ class ReportPage extends StatefulWidget {
 
 class _ReportPageState extends State<ReportPage>
     with SingleTickerProviderStateMixin {
-  late AnimationController _animationController;
-  late Animation<double> _scoreAnimation;
+  late AnimationController _gaugeController;
+  late Animation<double> _gaugeAnimation;
+  bool _loading = false;
 
   @override
   void initState() {
     super.initState();
-    _animationController = AnimationController(
+    _gaugeController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 2),
     );
-    _scoreAnimation = Tween<double>(begin: 0, end: 94).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOutCubic),
-    );
+    _gaugeAnimation = Tween<double>(
+      begin: 0,
+      end: 1,
+    ).animate(CurvedAnimation(parent: _gaugeController, curve: Curves.easeOut));
 
-    _animationController.forward();
+    if (AppState.reportData != null) {
+      _gaugeController.forward();
+    } else {
+      _fetchReport();
+    }
+  }
+
+  Future<void> _fetchReport() async {
+    if (AppState.projectId == null) return;
+    setState(() => _loading = true);
+    final report = await MockApiService.getReport(AppState.projectId!);
+    if (!mounted) return;
+    AppState.reportData = report;
+    setState(() => _loading = false);
+    _gaugeController.forward();
   }
 
   @override
   void dispose() {
-    _animationController.dispose();
+    _gaugeController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final report = AppState.reportData;
+    if (report == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.assessment_outlined,
+              size: 72,
+              color: AppTheme.border,
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'No report available yet.',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Run a Static Analysis or Dynamic Test first.',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
+
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(48.0),
+      padding: const EdgeInsets.all(32),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Analysis Complete',
-            style: Theme.of(context).textTheme.displaySmall?.copyWith(
+          _buildHeader(report),
+          const SizedBox(height: 40),
+          // Top stats row
+          _buildStatsRow(report),
+          const SizedBox(height: 32),
+          // Main content
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 40, child: _buildHealthGauge(report)),
+              const SizedBox(width: 24),
+              Expanded(flex: 60, child: _buildFileTable(report)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader(ReportData report) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Analysis Report',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Full summary of all findings and applied fixes.',
+              style: TextStyle(color: AppTheme.textSecondary, fontSize: 15),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _showDownloadSnackbar('DOCX'),
+              icon: const Icon(Icons.description_outlined, size: 18),
+              label: const Text('Download DOCX'),
+            ),
+            const SizedBox(width: 12),
+            ElevatedButton.icon(
+              onPressed: () => _showDownloadSnackbar('PDF'),
+              icon: const Icon(Icons.picture_as_pdf, size: 18),
+              label: const Text('Download PDF'),
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.error),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  void _showDownloadSnackbar(String format) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(Icons.check_circle, color: Colors.white),
+            const SizedBox(width: 8),
+            Text('$format report download started.'),
+          ],
+        ),
+        backgroundColor: AppTheme.success,
+        duration: const Duration(seconds: 3),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Widget _buildStatsRow(ReportData report) {
+    return Row(
+      children: [
+        _statCard(
+          'Total Issues',
+          '${report.totalIssues}',
+          AppTheme.error,
+          Icons.bug_report_outlined,
+        ),
+        const SizedBox(width: 16),
+        _statCard(
+          'Auto-Fixed',
+          '${report.fixedIssues}',
+          AppTheme.success,
+          Icons.auto_fix_high_outlined,
+        ),
+        const SizedBox(width: 16),
+        _statCard(
+          'Tests Generated',
+          '${report.testsGenerated}',
+          AppTheme.primary,
+          Icons.science_outlined,
+        ),
+        const SizedBox(width: 16),
+        _statCard(
+          'Coverage Gain',
+          '+${_calcCoverage(report.coverageBefore, report.coverageAfter)}%',
+          AppTheme.warning,
+          Icons.pie_chart_outline,
+        ),
+      ],
+    );
+  }
+
+  String _calcCoverage(String before, String after) {
+    final b = int.tryParse(before.replaceAll('%', '')) ?? 0;
+    final a = int.tryParse(after.replaceAll('%', '')) ?? 0;
+    return '${a - b}';
+  }
+
+  Widget _statCard(String label, String value, Color color, IconData icon) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(icon, color: color, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  value,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: AppTheme.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHealthGauge(ReportData report) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        children: [
+          const Text(
+            'Health Score',
+            style: TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.bold,
+              fontSize: 16,
             ),
           ),
-          const SizedBox(height: 16),
-          Text(
-            'Your codebase is now cleaner, safer, and better tested.',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 18),
-          ),
-          const SizedBox(height: 64),
-
-          // Health score gauge
+          const SizedBox(height: 24),
           AnimatedBuilder(
-            animation: _scoreAnimation,
+            animation: _gaugeAnimation,
             builder: (context, child) {
+              final score = (report.healthScore * _gaugeAnimation.value)
+                  .toInt();
+              final color = score >= 80
+                  ? AppTheme.success
+                  : score >= 60
+                  ? AppTheme.warning
+                  : AppTheme.error;
               return SizedBox(
-                width: 250,
-                height: 250,
-                child: CustomPaint(
-                  painter: _HealthScorePainter(
-                    score: _scoreAnimation.value,
-                    color: AppTheme.success,
-                    backgroundColor: AppTheme.surface,
-                  ),
-                  child: Center(
-                    child: Column(
+                width: 180,
+                height: 180,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CircularProgressIndicator(
+                      value: score / 100,
+                      backgroundColor: AppTheme.border,
+                      valueColor: AlwaysStoppedAnimation<Color>(color),
+                      strokeWidth: 14,
+                      strokeCap: StrokeCap.round,
+                    ),
+                    Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          '${_scoreAnimation.value.toInt()}',
-                          style: const TextStyle(
-                            fontSize: 64,
+                          '$score',
+                          style: TextStyle(
+                            color: color,
+                            fontSize: 48,
                             fontWeight: FontWeight.bold,
-                            color: Colors.white,
                           ),
                         ),
                         Text(
-                          'Health Score',
-                          style: TextStyle(
+                          '/100',
+                          style: const TextStyle(
                             color: AppTheme.textSecondary,
                             fontSize: 16,
-                            fontWeight: FontWeight.bold,
                           ),
                         ),
                       ],
                     ),
-                  ),
+                  ],
                 ),
               );
             },
           ),
+          const SizedBox(height: 28),
+          const Divider(color: AppTheme.border),
+          const SizedBox(height: 16),
+          _beforeAfterRow(
+            'Coverage',
+            report.coverageBefore,
+            report.coverageAfter,
+          ),
+          const SizedBox(height: 10),
+          _beforeAfterRow(
+            'Issues',
+            '${report.totalIssues}',
+            '${report.totalIssues - report.fixedIssues}',
+          ),
+        ],
+      ),
+    );
+  }
 
-          const SizedBox(height: 64),
-
-          // Summary Table
-          Container(
-            width: 800,
-            decoration: BoxDecoration(
-              color: AppTheme.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppTheme.border),
+  Widget _beforeAfterRow(String label, String before, String after) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: const TextStyle(color: AppTheme.textSecondary)),
+        Row(
+          children: [
+            Text(before, style: const TextStyle(color: AppTheme.error)),
+            const Icon(
+              Icons.arrow_forward,
+              size: 14,
+              color: AppTheme.textSecondary,
             ),
-            child: Column(
+            Text(
+              after,
+              style: const TextStyle(
+                color: AppTheme.success,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFileTable(ReportData report) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.all(20),
+            child: Text(
+              'Per-File Summary',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
+          ),
+          const Divider(color: AppTheme.border, height: 1),
+          // Table header
+          _tableRow('File', 'Issues', 'Fixed', 'Status', isHeader: true),
+          const Divider(color: AppTheme.border, height: 1),
+          ...report.perFileSummary.map(
+            (row) => Column(
               children: [
-                _buildTableRow(
-                  'Metric',
-                  'Before Analysis',
-                  'After Fixes',
-                  isHeader: true,
+                _tableRow(
+                  row['file']!,
+                  row['issues']!,
+                  row['fixed']!,
+                  row['status']!,
                 ),
-                _buildTableRow(
-                  'Issues Found',
-                  '24 (8 Critical)',
-                  '0 Critical, 6 Warnings',
-                ),
-                _buildTableRow('Test Coverage', '42%', '62% (+20%)'),
-                _buildTableRow('Files Modified', '-', '14 files improved'),
-                _buildTableRow('Code Smells', '12', '2'),
+                const Divider(color: AppTheme.border, height: 1),
               ],
             ),
           ),
-
-          const SizedBox(height: 64),
-
-          // Actions
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.picture_as_pdf),
-                label: const Text('Download PDF Report'),
-              ),
-              const SizedBox(width: 16),
-              OutlinedButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.share),
-                label: const Text('Share Link'),
-              ),
-              const SizedBox(width: 16),
-              ElevatedButton.icon(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Changes applied to project successfully!'),
-                    ),
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 32,
-                    vertical: 20,
-                  ),
-                ),
-                icon: const Icon(Icons.rocket_launch),
-                label: const Text(
-                  'Apply All Changes to Project',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 48),
         ],
       ),
     );
   }
 
-  Widget _buildTableRow(
-    String col1,
-    String col2,
-    String col3, {
+  Widget _tableRow(
+    String file,
+    String issues,
+    String fixed,
+    String status, {
     bool isHeader = false,
   }) {
+    Color statusColor = AppTheme.success;
+    if (status.contains('Remaining')) statusColor = AppTheme.warning;
+
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
-      decoration: BoxDecoration(
-        color: isHeader ? Colors.black.withValues(alpha: 0.2) : null,
-        border: isHeader
-            ? const Border(bottom: BorderSide(color: AppTheme.border))
-            : null,
-      ),
+      color: isHeader ? Colors.black.withValues(alpha: 0.2) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
         children: [
           Expanded(
-            flex: 2,
+            flex: 4,
             child: Text(
-              col1,
+              file,
+              style: isHeader
+                  ? const TextStyle(color: AppTheme.textSecondary, fontSize: 12)
+                  : AppTheme.codeFont.copyWith(fontSize: 13),
+            ),
+          ),
+          Expanded(
+            flex: 1,
+            child: Text(
+              issues,
+              textAlign: TextAlign.center,
               style: TextStyle(
-                color: isHeader ? AppTheme.textSecondary : Colors.white,
-                fontWeight: isHeader ? FontWeight.bold : FontWeight.normal,
+                color: isHeader ? AppTheme.textSecondary : AppTheme.error,
+                fontWeight: isHeader ? FontWeight.normal : FontWeight.bold,
+                fontSize: isHeader ? 12 : 14,
               ),
             ),
           ),
           Expanded(
-            flex: 3,
+            flex: 1,
             child: Text(
-              col2,
-              style: TextStyle(
-                color: isHeader
-                    ? AppTheme.textSecondary
-                    : AppTheme.textSecondary,
-                fontWeight: isHeader ? FontWeight.bold : FontWeight.normal,
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 3,
-            child: Text(
-              col3,
+              fixed,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: isHeader ? AppTheme.textSecondary : AppTheme.success,
-                fontWeight: isHeader ? FontWeight.bold : FontWeight.bold,
+                fontWeight: isHeader ? FontWeight.normal : FontWeight.bold,
+                fontSize: isHeader ? 12 : 14,
               ),
             ),
+          ),
+          Expanded(
+            flex: 2,
+            child: isHeader
+                ? Text(
+                    status,
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 12,
+                    ),
+                  )
+                : Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: statusColor.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Text(
+                      status,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
           ),
         ],
       ),
     );
-  }
-}
-
-class _HealthScorePainter extends CustomPainter {
-  final double score; // 0 to 100
-  final Color color;
-  final Color backgroundColor;
-
-  _HealthScorePainter({
-    required this.score,
-    required this.color,
-    required this.backgroundColor,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = min(size.width / 2, size.height / 2);
-    const strokeWidth = 20.0;
-
-    // Draw background circle
-    final bgPaint = Paint()
-      ..color = backgroundColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round;
-
-    // Draw foreground arc
-    final progressPaint = Paint()
-      ..color = _getScoreColor()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.round;
-
-    // Start from top (-pi / 2)
-    const startAngle = -pi / 2;
-    final sweepAngle = 2 * pi * (score / 100);
-
-    canvas.drawCircle(center, radius - strokeWidth / 2, bgPaint);
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius - strokeWidth / 2),
-      startAngle,
-      sweepAngle,
-      false,
-      progressPaint,
-    );
-  }
-
-  Color _getScoreColor() {
-    if (score >= 90) return AppTheme.success;
-    if (score >= 70) return AppTheme.warning;
-    return AppTheme.error;
-  }
-
-  @override
-  bool shouldRepaint(covariant _HealthScorePainter oldDelegate) {
-    return oldDelegate.score != score;
   }
 }
