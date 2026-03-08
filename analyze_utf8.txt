@@ -1,0 +1,37 @@
+﻿Analyzing inspectraai...                                        
+
+   info - Parameter 'key' could be a super parameter - lib\main.dart:10:9 - use_super_parameters
+   info - Parameter 'key' could be a super parameter - lib\pages\analysis_progress_page.dart:6:9 - use_super_parameters
+   info - The 'child' argument should be last in widget constructor invocations - lib\pages\analysis_progress_page.dart:428:19 - sort_child_properties_last
+   info - Parameter 'key' could be a super parameter - lib\pages\issues_review_page.dart:5:9 - use_super_parameters
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\issues_review_page.dart:161:28 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\issues_review_page.dart:369:39 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\issues_review_page.dart:405:37 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\issues_review_page.dart:407:56 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\issues_review_page.dart:431:39 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\issues_review_page.dart:433:58 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\issues_review_page.dart:467:41 - deprecated_member_use
+warning - Unused import: 'package:google_fonts/google_fonts.dart' - lib\pages\landing_page.dart:3:8 - unused_import
+   info - Parameter 'key' could be a super parameter - lib\pages\landing_page.dart:7:9 - use_super_parameters
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\landing_page.dart:75:25 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\landing_page.dart:76:40 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\landing_page.dart:231:33 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\landing_page.dart:236:33 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\landing_page.dart:333:39 - deprecated_member_use
+   info - Parameter 'key' could be a super parameter - lib\pages\main_layout.dart:12:9 - use_super_parameters
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\main_layout.dart:112:42 - deprecated_member_use
+   info - Parameter 'key' could be a super parameter - lib\pages\report_page.dart:6:9 - use_super_parameters
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\report_page.dart:185:40 - deprecated_member_use
+   info - Parameter 'key' could be a super parameter - lib\pages\test_generation_page.dart:6:9 - use_super_parameters
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\test_generation_page.dart:122:43 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\test_generation_page.dart:124:62 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\test_generation_page.dart:245:22 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\test_generation_page.dart:247:41 - deprecated_member_use
+   info - Parameter 'key' could be a super parameter - lib\pages\upload_page.dart:6:9 - use_super_parameters
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\upload_page.dart:311:33 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\upload_page.dart:312:52 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\upload_page.dart:355:33 - deprecated_member_use
+   info - 'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss - lib\pages\upload_page.dart:356:52 - deprecated_member_use
+  error - The argument type 'CardTheme' can't be assigned to the parameter type 'CardThemeData?'.  - lib\theme.dart:59:18 - argument_type_not_assignable
+  error - The name 'MyApp' isn't a class - test\widget_test.dart:16:35 - creation_with_non_type
+
