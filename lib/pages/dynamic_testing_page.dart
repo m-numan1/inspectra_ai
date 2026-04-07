@@ -28,17 +28,22 @@ class _DynamicTestingPageState extends State<DynamicTestingPage> {
   final TextEditingController _commandController = TextEditingController(
     text: 'python main.py',
   );
+  final TextEditingController _venvNameController = TextEditingController(
+    text: 'venv',
+  );
+  String _venvType = 'none'; // default: none = skip venv activation
 
   @override
   void dispose() {
     _pollTimer?.cancel();
     _scrollController.dispose();
     _commandController.dispose();
+    _venvNameController.dispose();
     super.dispose();
   }
 
   Future<void> _startTest() async {
-    final path = AppState.selectedUploadPath ?? '/project';
+    final path = AppState.projectPath;
     if (path.isEmpty) return;
 
     setState(() {
@@ -52,8 +57,8 @@ class _DynamicTestingPageState extends State<DynamicTestingPage> {
         projectRunCommand: _commandController.text.trim().isNotEmpty
             ? _commandController.text.trim()
             : 'python main.py',
-        venvType: AppState.venvType ?? 'venv',
-        venvName: AppState.venvName ?? 'venv',
+        venvType: _venvType,
+        venvName: _venvType == 'none' ? '' : _venvNameController.text.trim(),
         projectPath: path,
       );
       if (!mounted) return;
@@ -82,28 +87,51 @@ class _DynamicTestingPageState extends State<DynamicTestingPage> {
       }
 
       try {
+        // Backend DynamicTestingStatusResponse fields:
+        // status, current_agent, message, updated_at,
+        // current_error, last_error, error_count, recent_errors, all_errors
         final status = await ApiService.getDynamicTestingStatus();
         _pollCount++;
         if (!mounted) return;
 
+        final st = status['status'] as String? ?? 'running';
+        final currentAgent = status['current_agent'] as String? ?? '';
+        final message = status['message'] as String? ?? '';
+        final errorCount = (status['error_count'] as num?)?.toInt() ?? 0;
+        final recentErrors = status['recent_errors'] as List<dynamic>? ?? [];
+
         setState(() {
-          _status = status['status'] as String? ?? 'running';
-          _stage = status['stage'] as String? ?? '';
-          _currentFile = status['file'] as String? ?? '';
-          _progress = (status['progress'] as num?)?.toInt() ?? 0;
+          _status = st;
+          _stage = currentAgent.isNotEmpty ? currentAgent : st;
+          _currentFile = message;
+          _progress = st == 'completed' ? 100 : _progress.clamp(5, 95);
         });
 
-        _addLog(
-          '> [$_stage]${_currentFile.isNotEmpty ? ' — $_currentFile' : ''}',
-        );
+        // Add message to log if it's new
+        if (message.isNotEmpty) {
+          _addLog('> [$_stage] $message');
+        }
 
-        if (_status == 'completed' || _status == 'failed') {
+        // Log recent errors
+        for (final err in recentErrors) {
+          final errMsg = err is Map
+              ? (err['message'] ?? err.toString())
+              : err.toString();
+          _addLog('> ⚠️ Error: $errMsg');
+        }
+
+        if (errorCount > 0 && recentErrors.isEmpty) {
+          _addLog('> ⚠️ $errorCount error(s) encountered during testing.');
+        }
+
+        if (st == 'completed' || st == 'failed' || st == 'error') {
           _completed = true;
           _pollTimer?.cancel();
-          if (_status == 'completed') {
+          setState(() => _progress = st == 'completed' ? 100 : _progress);
+          if (st == 'completed') {
             _addLog('> ✅ Dynamic testing complete.');
           } else {
-            _addLog('> ❌ Dynamic testing failed.');
+            _addLog('> ❌ Dynamic testing failed. Status: $st');
           }
         }
       } catch (e) {
@@ -187,7 +215,7 @@ class _DynamicTestingPageState extends State<DynamicTestingPage> {
           children: [
             if (_completed)
               ElevatedButton.icon(
-                onPressed: () => MainLayout.of(context)?.navigateTo(7),
+                onPressed: () => MainLayout.of(context)?.navigateTo(8),
                 icon: const Icon(Icons.assessment),
                 label: const Text('View Report'),
                 style: ElevatedButton.styleFrom(
@@ -236,32 +264,183 @@ class _DynamicTestingPageState extends State<DynamicTestingPage> {
   }
 
   Widget _buildCommandInput() {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 24),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.terminal, color: AppTheme.textSecondary, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: _commandController,
-              style: AppTheme.codeFont.copyWith(fontSize: 14),
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                hintText: 'Command to run (e.g., python main.py, npm start)',
-                hintStyle: TextStyle(color: AppTheme.textSecondary),
+    final projectPath = AppState.projectPath;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Project path indicator
+        if (projectPath.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: AppTheme.primary.withValues(alpha: 0.3),
               ),
-              enabled: !_started,
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.folder_open,
+                  color: AppTheme.primary,
+                  size: 16,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Project: $projectPath',
+                    style: AppTheme.codeFont.copyWith(
+                      color: AppTheme.primary,
+                      fontSize: 12,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.error.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.error.withValues(alpha: 0.3)),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.warning_amber, color: AppTheme.error, size: 16),
+                SizedBox(width: 8),
+                Text(
+                  'No project loaded. Please upload a project first.',
+                  style: TextStyle(color: AppTheme.error, fontSize: 12),
+                ),
+              ],
             ),
           ),
-        ],
-      ),
+        // Command input
+        const Text(
+          'Run Command',
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.terminal,
+                color: AppTheme.textSecondary,
+                size: 20,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _commandController,
+                  style: AppTheme.codeFont.copyWith(fontSize: 14),
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    hintText: 'e.g. python main.py, npm start, uvicorn app:app',
+                    hintStyle: TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  enabled: !_started,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Change this to match how your project is run.',
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+        ),
+        const SizedBox(height: 16),
+        // Venv configuration
+        const Text(
+          'Python Environment',
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _venvType,
+                    dropdownColor: AppTheme.surface,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'none',
+                        child: Text('No venv (system python)'),
+                      ),
+                      DropdownMenuItem(value: 'venv', child: Text('venv')),
+                      DropdownMenuItem(value: 'conda', child: Text('conda')),
+                      DropdownMenuItem(value: 'poetry', child: Text('poetry')),
+                    ],
+                    onChanged: _started
+                        ? null
+                        : (v) => setState(() => _venvType = v ?? 'none'),
+                  ),
+                ),
+              ),
+            ),
+            if (_venvType != 'none') ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: TextField(
+                    controller: _venvNameController,
+                    style: AppTheme.codeFont.copyWith(fontSize: 13),
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      hintText: 'venv folder name',
+                      hintStyle: TextStyle(color: AppTheme.textSecondary),
+                    ),
+                    enabled: !_started,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _venvType == 'none'
+              ? 'No virtual environment — runs directly with system Python.'
+              : 'Folder name of your $_venvType environment inside the project.',
+          style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+        ),
+        const SizedBox(height: 16),
+      ],
     );
   }
 
@@ -321,86 +500,88 @@ class _DynamicTestingPageState extends State<DynamicTestingPage> {
 
   Widget _buildInfoPanel() {
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.border),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Test Progress',
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 16,
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Test Progress',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
             ),
-          ),
-          const SizedBox(height: 20),
-          LinearProgressIndicator(
-            value: _progress / 100,
-            backgroundColor: AppTheme.border,
-            valueColor: AlwaysStoppedAnimation<Color>(
-              _completed ? AppTheme.success : AppTheme.primary,
+            const SizedBox(height: 16),
+            LinearProgressIndicator(
+              value: _progress / 100,
+              backgroundColor: AppTheme.border,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                _completed ? AppTheme.success : AppTheme.primary,
+              ),
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(4),
             ),
-            minHeight: 8,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          const SizedBox(height: 24),
-          _buildInfoRow(
-            'Status',
-            _status == 'idle' ? 'Not started' : _status.toUpperCase(),
-            _status == 'completed' ? AppTheme.success : AppTheme.primary,
-          ),
-          _buildInfoRow(
-            'Stage',
-            _stage.isEmpty ? '—' : _stage,
-            AppTheme.textSecondary,
-          ),
-          _buildInfoRow(
-            'Current File',
-            _currentFile.isEmpty ? '—' : _currentFile,
-            AppTheme.warning,
-          ),
-          _buildInfoRow('Poll count', '$_pollCount', AppTheme.textSecondary),
-          const Spacer(),
-          if (_completed)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: AppTheme.success.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: AppTheme.success.withValues(alpha: 0.4),
+            const SizedBox(height: 20),
+            _buildInfoRow(
+              'Status',
+              _status == 'idle' ? 'Not started' : _status.toUpperCase(),
+              _status == 'completed' ? AppTheme.success : AppTheme.primary,
+            ),
+            _buildInfoRow(
+              'Stage',
+              _stage.isEmpty ? '—' : _stage,
+              AppTheme.textSecondary,
+            ),
+            _buildInfoRow(
+              'Current File',
+              _currentFile.isEmpty ? '—' : _currentFile,
+              AppTheme.warning,
+            ),
+            _buildInfoRow('Poll count', '$_pollCount', AppTheme.textSecondary),
+            const SizedBox(height: 16),
+            if (_completed)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppTheme.success.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: AppTheme.success.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: const Column(
+                  children: [
+                    Icon(Icons.check_circle, color: AppTheme.success, size: 32),
+                    SizedBox(height: 8),
+                    Text(
+                      'Testing Complete',
+                      style: TextStyle(
+                        color: AppTheme.success,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'View the report for full results.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppTheme.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              child: const Column(
-                children: [
-                  Icon(Icons.check_circle, color: AppTheme.success, size: 32),
-                  SizedBox(height: 8),
-                  Text(
-                    'Testing Complete',
-                    style: TextStyle(
-                      color: AppTheme.success,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'View the report for full results.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppTheme.textSecondary,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

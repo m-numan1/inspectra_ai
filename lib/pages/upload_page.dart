@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -21,10 +20,8 @@ class _UploadPageState extends State<UploadPage>
   final TextEditingController _githubUrlController = TextEditingController();
 
   bool _isSubmitting = false;
-  bool _isPolling = false;
   String _statusMessage = '';
-  String _statusState = 'idle'; // idol | running | completed | failed
-  Timer? _pollTimer;
+  String _statusState = 'idle'; // idle | running | completed | failed
 
   @override
   void initState() {
@@ -40,7 +37,6 @@ class _UploadPageState extends State<UploadPage>
 
   @override
   void dispose() {
-    _pollTimer?.cancel();
     _tabController.dispose();
     _localPathController.dispose();
     _githubUrlController.dispose();
@@ -67,7 +63,7 @@ class _UploadPageState extends State<UploadPage>
   }
 
   Future<void> _submit() async {
-    if (_isSubmitting || _isPolling) return;
+    if (_isSubmitting) return;
 
     final isGithub = _tabController.index == 1;
     final path = isGithub
@@ -87,44 +83,40 @@ class _UploadPageState extends State<UploadPage>
     setState(() {
       _isSubmitting = true;
       _statusState = 'running';
-      _statusMessage = isGithub
-          ? 'Cloning repository...'
-          : 'Processing project...';
+      _statusMessage = isGithub ? 'Cloning repository...' : 'Validating path...';
     });
 
     try {
       final source = isGithub ? 'github' : 'local';
+      // handleGithub is synchronous — returns immediately with cloned_path
       final result = await ApiService.handleGithub(path, source);
 
       if (!mounted) return;
 
-      final taskId = result['task_id']?.toString();
-      final clonedPath =
-          result['cloned_path']?.toString() ??
-          result['path']?.toString() ??
-          path;
+      // For GitHub: backend returns the local cloned path
+      // For local: backend validates and returns the absolute path
+      final effectivePath =
+          result['cloned_path']?.toString() ?? path;
 
-      AppState.clonedPath = clonedPath;
+      AppState.clonedPath = effectivePath;
       if (isGithub) {
         AppState.githubRepoUrl = path;
       } else {
-        AppState.selectedUploadPath = path;
+        AppState.selectedUploadPath = effectivePath;
+      }
+      if (result['task_id'] != null) {
+        AppState.uploadTaskId = result['task_id'].toString();
       }
 
       setState(() {
         _isSubmitting = false;
-        _statusMessage = taskId != null
-            ? 'Processing... waiting for completion.'
-            : 'Project ready!';
+        _statusState = 'completed';
+        _statusMessage = result['message']?.toString() ?? 'Project ready!';
       });
 
-      if (taskId != null) {
-        AppState.uploadTaskId = taskId;
-        _startPolling(taskId);
-      } else {
-        // No polling needed — immediately go to preprocessing
-        _onUploadComplete();
-      }
+      _showToast('Project loaded successfully!', isError: false);
+      await Future.delayed(const Duration(milliseconds: 600));
+      if (mounted) MainLayout.of(context)?.navigateTo(3);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -134,49 +126,6 @@ class _UploadPageState extends State<UploadPage>
       });
       _showToast(_errorMsg(e), isError: true);
     }
-  }
-
-  void _startPolling(String taskId) {
-    setState(() => _isPolling = true);
-    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
-      try {
-        final status = await ApiService.getUploadStatus(taskId);
-        if (!mounted) return;
-        final s = status['status']?.toString() ?? '';
-        final msg = status['message']?.toString() ?? s;
-
-        setState(() => _statusMessage = msg.isNotEmpty ? msg : 'Processing...');
-
-        if (s == 'completed') {
-          _pollTimer?.cancel();
-          final cp = status['cloned_path']?.toString();
-          if (cp != null) AppState.clonedPath = cp;
-          setState(() {
-            _isPolling = false;
-            _statusState = 'completed';
-          });
-          _onUploadComplete();
-        } else if (s == 'failed') {
-          _pollTimer?.cancel();
-          final err = status['error']?.toString() ?? 'Upload failed.';
-          setState(() {
-            _isPolling = false;
-            _statusState = 'failed';
-            _statusMessage = err;
-          });
-          _showToast(err, isError: true);
-        }
-      } catch (_) {
-        // keep polling on transient errors
-      }
-    });
-  }
-
-  void _onUploadComplete() {
-    _showToast('Project loaded successfully!', isError: false);
-    Future.delayed(const Duration(milliseconds: 600), () {
-      if (mounted) MainLayout.of(context)?.navigateTo(2);
-    });
   }
 
   String _errorMsg(Object e) {
@@ -276,8 +225,8 @@ class _UploadPageState extends State<UploadPage>
                 width: 220,
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: _isSubmitting || _isPolling ? null : _submit,
-                  child: _isSubmitting || _isPolling
+                  onPressed: _isSubmitting ? null : _submit,
+                  child: _isSubmitting
                       ? const SizedBox(
                           width: 24,
                           height: 24,
@@ -318,7 +267,7 @@ class _UploadPageState extends State<UploadPage>
       ),
       child: Row(
         children: [
-          if (_isPolling || _isSubmitting)
+          if (_isSubmitting)
             SizedBox(
               width: 18,
               height: 18,

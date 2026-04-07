@@ -1,13 +1,18 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'landing_page.dart';
 import 'upload_page.dart';
+import 'env_setup_page.dart';
 import 'preprocessing_page.dart';
 import 'testing_type_page.dart';
 import 'dynamic_testing_page.dart';
 import 'static_analysis_page.dart';
+import 'issues_review_page.dart';
 import 'report_page.dart';
 import 'api_key_page.dart';
+import '../services/api_service.dart';
 import '../app_state.dart';
 import '../theme.dart';
 
@@ -32,10 +37,16 @@ class _MainLayoutState extends State<MainLayout>
     implements MainLayoutController {
   int _selectedIndex = 0;
   bool _apiKeyValidated = false;
+  bool _apiKeyValidatpref = false;
+
+  // Backend health state
+  bool _backendOnline = false;
+  Timer? _healthTimer;
 
   final List<String> _pageTitles = [
     'Home',
     'Upload Project',
+    'Env Setup',
     'Preprocessing',
     'Test Type',
     'Dynamic Test',
@@ -47,6 +58,7 @@ class _MainLayoutState extends State<MainLayout>
   final List<IconData> _pageIcons = [
     Icons.home_outlined,
     Icons.upload_file_outlined,
+    Icons.settings_applications_outlined,
     Icons.build_circle_outlined,
     Icons.category_outlined,
     Icons.electric_bolt_outlined,
@@ -58,14 +70,12 @@ class _MainLayoutState extends State<MainLayout>
   List<Widget> get _pages => [
     const LandingPage(),
     const UploadPage(),
+    const EnvSetupPage(),
     const PreprocessingPage(),
     const TestingTypePage(),
     const DynamicTestingPage(),
     const StaticAnalysisPage(),
-    const _PlaceholderPage(
-      title: 'Issues & Fixes',
-      icon: Icons.bug_report_outlined,
-    ),
+    const IssuesReviewPage(),
     const ReportPage(),
   ];
 
@@ -77,13 +87,47 @@ class _MainLayoutState extends State<MainLayout>
   @override
   void setApiKeyValidated() {
     setState(() => _apiKeyValidated = true);
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.setBool('apiKeyValidated', true);
+    });
     AppState.apiKeyValidated = true;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      setState(() {
+        _apiKeyValidatpref = prefs.getBool('apiKeyValidated') ?? false;
+      });
+    });
+    // Check backend health immediately and then every 30 seconds
+    _checkHealth();
+    _healthTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _checkHealth(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _healthTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _checkHealth() async {
+    try {
+      await ApiService.healthCheck();
+      if (mounted) setState(() => _backendOnline = true);
+    } catch (_) {
+      if (mounted) setState(() => _backendOnline = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     // Show API key gate first
-    if (!_apiKeyValidated && !AppState.apiKeyValidated) {
+    if (!_apiKeyValidated && !AppState.apiKeyValidated && !_apiKeyValidatpref) {
       return const ApiKeyPage();
     }
 
@@ -97,7 +141,7 @@ class _MainLayoutState extends State<MainLayout>
           // API Key indicator
           Container(
             width: double.infinity,
-            margin: const EdgeInsets.all(12),
+            margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: AppTheme.success.withValues(alpha: 0.1),
@@ -127,17 +171,13 @@ class _MainLayoutState extends State<MainLayout>
             child: ListView.builder(
               itemCount: _pageTitles.length,
               itemBuilder: (context, index) {
-                // Section dividers
-                if (index == 2) _sectionLabel('PIPELINE');
-                if (index == 4) _sectionLabel('ANALYSIS');
-
                 final isSelected = _selectedIndex == index;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (index == 2) _sectionLabel('PIPELINE'),
-                    if (index == 4) _sectionLabel('ANALYSIS'),
-                    if (index == 7) _sectionLabel('OUTPUT'),
+                    if (index == 5) _sectionLabel('ANALYSIS'),
+                    if (index == 8) _sectionLabel('OUTPUT'),
                     ListTile(
                       dense: true,
                       leading: Icon(
@@ -174,9 +214,56 @@ class _MainLayoutState extends State<MainLayout>
               },
             ),
           ),
+
+          // Backend health indicator
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: (_backendOnline ? AppTheme.success : AppTheme.error)
+                  .withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: (_backendOnline ? AppTheme.success : AppTheme.error)
+                    .withValues(alpha: 0.25),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _backendOnline ? AppTheme.success : AppTheme.error,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _backendOnline ? 'Backend Online' : 'Backend Offline',
+                    style: TextStyle(
+                      color: _backendOnline ? AppTheme.success : AppTheme.error,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                GestureDetector(
+                  onTap: _checkHealth,
+                  child: Icon(
+                    Icons.refresh,
+                    size: 14,
+                    color: _backendOnline ? AppTheme.success : AppTheme.error,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
           // Reset session button
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             child: SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
@@ -229,8 +316,14 @@ class _MainLayoutState extends State<MainLayout>
             tooltip: 'Change API Key',
             icon: const Icon(Icons.key_outlined),
             onPressed: () {
-              setState(() => _apiKeyValidated = false);
+              setState(() {
+                _apiKeyValidated = false;
+                _apiKeyValidatpref = false;
+              });
               AppState.apiKeyValidated = false;
+              SharedPreferences.getInstance().then((prefs) {
+                prefs.setBool('apiKeyValidated', false);
+              });
             },
           ),
           const SizedBox(width: 8),
@@ -273,33 +366,6 @@ class _MainLayoutState extends State<MainLayout>
           fontWeight: FontWeight.bold,
           letterSpacing: 1.2,
         ),
-      ),
-    );
-  }
-}
-
-class _PlaceholderPage extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  const _PlaceholderPage({required this.title, required this.icon});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 72, color: AppTheme.border),
-          const SizedBox(height: 20),
-          Text(
-            title,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
       ),
     );
   }

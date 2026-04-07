@@ -31,6 +31,7 @@ class AppState {
 
   // Results
   static List<StaticAnalysisResult> staticResults = [];
+  static Set<int> acceptedFixIndices = {};
   static DynamicTestResult? dynamicResult;
   static SqlOptimizationResult? sqlResult;
   static ReportData? reportData;
@@ -50,6 +51,7 @@ class AppState {
     selectedTestingType = null;
     projectRunCommand = null;
     staticResults = [];
+    acceptedFixIndices = {};
     dynamicResult = null;
     sqlResult = null;
     reportData = null;

@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import 'main_layout.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter/services.dart';
 
 class StaticAnalysisPage extends StatefulWidget {
   const StaticAnalysisPage({super.key});
@@ -14,9 +17,11 @@ class StaticAnalysisPage extends StatefulWidget {
 class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
   bool _running = false;
   bool _done = false;
-  final String _currentFile = '';
+  String _currentFile = '';
   int _progress = 0;
   int? _selectedResultIndex;
+  String? _resultMessage;
+  Timer? _pollTimer;
 
   @override
   void initState() {
@@ -26,45 +31,106 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
     }
   }
 
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
   Future<void> _runAnalysis() async {
-    if (AppState.projectId == null) return;
+    if (AppState.projectPath.isEmpty) return;
     setState(() {
       _running = true;
       _progress = 0;
+      _currentFile = 'Scanning project...';
       AppState.staticResults = [];
+      _resultMessage = null;
     });
 
-    try {
-      final path = AppState.selectedUploadPath ?? '/project';
-      if (path.isEmpty) return;
+    // Start polling workflow-status for live progress
+    _startStatusPolling();
 
-      final resultsData = await ApiService.getStaticTestingResults(path);
+    try {
+      final path = AppState.projectPath;
+      if (path.isEmpty) {
+        _pollTimer?.cancel();
+        return;
+      }
+
+      final isSql = AppState.selectedTestingType == 'sql';
+      final resultsData = isSql
+          ? await ApiService.runSqlOptimization()
+          : await ApiService.getStaticTestingResults(path);
+
+      _pollTimer?.cancel();
       if (!mounted) return;
 
-      final issuesData = resultsData['issues'] as List<dynamic>? ?? [];
-      final results = issuesData
-          .map((e) => StaticAnalysisResult.fromJson(e as Map<String, dynamic>))
-          .toList();
+      // Backend returns: { success, message, data: { type, status, timestamp, results[] } }
+      final data = resultsData['data'] as Map<String, dynamic>?;
+      final rawResults = data?['results'];
+      final backendMsg =
+          resultsData['message']?.toString() ?? 'Analysis complete.';
+
+      List<StaticAnalysisResult> results = [];
+
+      if (rawResults is List) {
+        results = rawResults
+            .map((e) => StaticAnalysisResult.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } else if (resultsData['issues'] is List) {
+        results = (resultsData['issues'] as List)
+            .map((e) => StaticAnalysisResult.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
 
       AppState.staticResults = results;
-
-      // Note: If you need to fetch report data from a specific endpoint later,
-      // it would go here. We skip getReport since it wasn't requested in prompt.
 
       setState(() {
         _running = false;
         _done = true;
+        _progress = 100;
+        _currentFile = '';
+        _resultMessage = results.isEmpty ? backendMsg : null;
       });
     } catch (e) {
+      _pollTimer?.cancel();
       if (!mounted) return;
       setState(() {
         _running = false;
         _done = false;
+        _currentFile = '';
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to fetch static analysis: $e')),
+        SnackBar(content: Text('Failed to fetch analysis: $e')),
       );
     }
+  }
+
+  void _startStatusPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+      if (!_running) {
+        _pollTimer?.cancel();
+        return;
+      }
+      try {
+        final status = await ApiService.getStaticWorkflowStatus();
+        if (!mounted || !_running) return;
+        final agent = status['current_agent']?.toString() ?? '';
+        final file = status['current_file']?.toString() ?? '';
+        setState(() {
+          if (file.isNotEmpty) {
+            _currentFile = file;
+          } else if (agent.isNotEmpty) {
+            _currentFile = 'Agent: $agent';
+          }
+          // Bump progress bar slightly each tick (capped at 90 until done)
+          if (_progress < 90) _progress += 5;
+        });
+      } catch (_) {
+        // Silently ignore polling errors — analysis still continues
+      }
+    });
   }
 
   @override
@@ -80,14 +146,16 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
           if (_running) const SizedBox(height: 24),
           Expanded(
             child: _done
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(flex: 60, child: _buildResultsList()),
-                      const SizedBox(width: 24),
-                      Expanded(flex: 40, child: _buildDetailPanel()),
-                    ],
-                  )
+                ? AppState.staticResults.isEmpty && _resultMessage != null
+                    ? _buildPlaceholderResult(_resultMessage!)
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(flex: 60, child: _buildResultsList()),
+                          const SizedBox(width: 24),
+                          Expanded(flex: 40, child: _buildDetailPanel()),
+                        ],
+                      )
                 : _buildEmptyState(),
           ),
         ],
@@ -121,7 +189,7 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
           children: [
             if (_done)
               ElevatedButton.icon(
-                onPressed: () => MainLayout.of(context)?.navigateTo(7),
+                onPressed: () => MainLayout.of(context)?.navigateTo(8),
                 icon: const Icon(Icons.assessment),
                 label: const Text('View Report'),
                 style: ElevatedButton.styleFrom(
@@ -131,7 +199,7 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
             const SizedBox(width: 12),
             if (!_running)
               ElevatedButton.icon(
-                onPressed: AppState.projectId == null ? null : _runAnalysis,
+                onPressed: AppState.projectPath.isEmpty ? null : _runAnalysis,
                 icon: const Icon(Icons.manage_search),
                 label: const Text('Run Analysis'),
                 style: ElevatedButton.styleFrom(
@@ -199,6 +267,117 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
     );
   }
 
+  Widget _buildPlaceholderResult(String message) {
+    final isSql = AppState.selectedTestingType == 'sql';
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: AppTheme.success.withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              isSql ? Icons.storage_outlined : Icons.check_circle_outline,
+              size: 64,
+              color: AppTheme.success,
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            isSql ? 'SQL Optimization Complete' : 'Analysis Complete',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Flexible(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 800),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: SingleChildScrollView(
+                child: InkWell(
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: message));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Response copied to clipboard!')),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(8),
+                  child: Stack(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 32.0),
+                        child: MarkdownBody(
+                          data: message,
+                  styleSheet: MarkdownStyleSheet(
+                    p: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontSize: 15,
+                      height: 1.6,
+                    ),
+                    h1: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    h2: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    h3: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    listBullet: const TextStyle(color: AppTheme.textPrimary),
+                    code: AppTheme.codeFont.copyWith(
+                      backgroundColor: Colors.transparent,
+                    ),
+                    codeblockDecoration: BoxDecoration(
+                      color: AppTheme.background,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                  ),
+                ),
+                      ),
+                      const Positioned(
+                        right: 0,
+                        top: 0,
+                        child: Icon(Icons.copy, color: AppTheme.textSecondary, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 28),
+          ElevatedButton.icon(
+            onPressed: () => MainLayout.of(context)?.navigateTo(8),
+            icon: const Icon(Icons.assessment),
+            label: const Text('View Report'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.success,
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyState() {
     return Center(
       child: Column(
@@ -226,7 +405,7 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
           ),
           const SizedBox(height: 28),
           ElevatedButton.icon(
-            onPressed: AppState.projectId == null ? null : _runAnalysis,
+            onPressed: AppState.projectPath.isEmpty ? null : _runAnalysis,
             icon: const Icon(Icons.play_arrow),
             label: const Text('Run Analysis Now'),
             style: ElevatedButton.styleFrom(
@@ -300,8 +479,8 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
                     ),
                   ),
                 ),
-                // Diff
-                _buildDiff(r.beforeCode, r.afterCode),
+                // Fixed Code
+                _buildFixedCode(r.afterCode),
               ],
             ),
           ),
@@ -310,8 +489,9 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
     );
   }
 
-  Widget _buildDiff(String before, String after) {
+  Widget _buildFixedCode(String fixedCode) {
     return Container(
+      width: double.infinity,
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: AppTheme.border)),
         borderRadius: BorderRadius.only(
@@ -319,13 +499,7 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
           bottomRight: Radius.circular(12),
         ),
       ),
-      child: Row(
-        children: [
-          Expanded(child: _codePane('Before', before, AppTheme.error)),
-          Container(width: 1, color: AppTheme.border),
-          Expanded(child: _codePane('After', after, AppTheme.success)),
-        ],
-      ),
+      child: _codePane('Fixed Code', fixedCode, AppTheme.success),
     );
   }
 
@@ -354,13 +528,14 @@ class _StaticAnalysisPageState extends State<StaticAnalysisPage> {
                   child: RichText(
                     text: TextSpan(
                       children: [
-                        TextSpan(
-                          text: label == 'Before' ? '- ' : '+ ',
-                          style: AppTheme.codeFont.copyWith(
-                            color: color,
-                            fontSize: 12,
+                        if (label == 'Before' || label == 'After')
+                          TextSpan(
+                            text: label == 'Before' ? '- ' : '+ ',
+                            style: AppTheme.codeFont.copyWith(
+                              color: color,
+                              fontSize: 12,
+                            ),
                           ),
-                        ),
                         TextSpan(
                           text: line,
                           style: AppTheme.codeFont.copyWith(

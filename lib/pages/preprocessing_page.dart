@@ -27,7 +27,8 @@ class _PreprocessingPageState extends State<PreprocessingPage> {
   @override
   void initState() {
     super.initState();
-    if (AppState.projectFiles.isEmpty && AppState.selectedUploadPath != null) {
+    // Use projectPath (covers clonedPath and selectedUploadPath)
+    if (AppState.projectFiles.isEmpty && AppState.projectPath.isNotEmpty) {
       _fetchProjectTree();
     } else if (AppState.projectFiles.isNotEmpty) {
       _preprocessingDone = true;
@@ -43,26 +44,77 @@ class _PreprocessingPageState extends State<PreprocessingPage> {
   Future<void> _fetchProjectTree() async {
     setState(() => _preprocessing = true);
     try {
-      final path = AppState.selectedUploadPath ?? '/project';
+      final path = AppState.projectPath;
+      if (path.isEmpty) {
+        setState(() => _preprocessing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No project path set. Please upload a project first.',
+            ),
+          ),
+        );
+        return;
+      }
       final result = await ApiService.getProjectSourceTree(path);
       if (!mounted) return;
 
-      // Parse file tree from setup/project-source-tree response
-      final filesData = result['files'] as List<dynamic>? ?? [];
-      final parsedFiles = filesData.map((e) {
-        final pathStr = e['path']?.toString() ?? '';
-        return ProjectFile(
-          path: pathStr,
-          isDirectory: e['type'] == 'directory',
-        );
-      }).toList();
+      // Backend returns the root DirectoryNode directly:
+      // { name, type, path, children: [ { name, type, path, children }, ... ] }
+      final parsedFiles = <ProjectFile>[];
+
+      void flattenTree(dynamic node, String parentPath) {
+        if (node == null) return;
+        if (node is List) {
+          for (final child in node) {
+            flattenTree(child, parentPath);
+          }
+        } else if (node is Map) {
+          final name =
+              node['name']?.toString() ?? node['path']?.toString() ?? '';
+          final type = node['type']?.toString() ?? '';
+          final isDir =
+              type == 'directory' || type == 'dir' || type == 'folder';
+          final fullPath =
+              node['path']?.toString() ??
+              (parentPath.isNotEmpty ? '$parentPath/$name' : name);
+          if (name.isNotEmpty) {
+            parsedFiles.add(ProjectFile(path: fullPath, isDirectory: isDir));
+          }
+          if (node['children'] is List) {
+            flattenTree(node['children'], fullPath);
+          }
+        }
+      }
+
+      // Backend returns root node directly — flatten it (children only, skip root dir)
+      if (result['children'] is List) {
+        flattenTree(result['children'], result['path']?.toString() ?? '');
+      } else if (result['files'] is List) {
+        flattenTree(result['files'], '');
+      } else if (result['tree'] != null) {
+        flattenTree(result['tree'], '');
+      } else {
+        // Fallback: treat the whole map as a node
+        flattenTree(result, '');
+      }
 
       AppState.projectFiles = parsedFiles;
 
       setState(() {
         _preprocessing = false;
-        _preprocessingDone = true;
+        _preprocessingDone = parsedFiles.isNotEmpty;
       });
+
+      if (parsedFiles.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'No files found. Backend response keys: ${result.keys.toList()}',
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -75,9 +127,8 @@ class _PreprocessingPageState extends State<PreprocessingPage> {
   }
 
   Future<void> _runPreprocessing() async {
-    final path = AppState.selectedUploadPath ?? '/project';
+    final path = AppState.projectPath;
     if (path.isEmpty) return;
-    print("path: $path");
 
     setState(() {
       _vectorizing = true;
@@ -119,10 +170,14 @@ class _PreprocessingPageState extends State<PreprocessingPage> {
         if (!mounted) return;
 
         final status = result['status']?.toString() ?? '';
+        final message = result['message']?.toString() ?? status;
+        final progress = (result['progress'] as num?)?.toInt();
+
         setState(() {
-          _vectorStep = status;
-          // You might have a more granular progress value from API
-          if (status == 'processing') {
+          _vectorStep = message;
+          if (progress != null) {
+            _vectorProgress = (progress / 100).clamp(0.0, 1.0);
+          } else if (status == 'processing') {
             _vectorProgress = 0.5;
           }
         });
@@ -138,9 +193,11 @@ class _PreprocessingPageState extends State<PreprocessingPage> {
         } else if (status == 'failed' || status == 'error') {
           timer.cancel();
           setState(() => _vectorizing = false);
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Vector building failed.')));
+          if (mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('Vector building failed: ${result['message'] ?? ''}')) );
+          }
         }
       } catch (e) {
         timer.cancel();
@@ -156,7 +213,7 @@ class _PreprocessingPageState extends State<PreprocessingPage> {
 
   Future<void> _viewFile(ProjectFile file) async {
     if (file.isDirectory) {
-      return; // Basic handling: don't view dirs directly if applicable
+      return;
     }
 
     setState(() {
@@ -169,9 +226,18 @@ class _PreprocessingPageState extends State<PreprocessingPage> {
       final contentResult = await ApiService.getFileContent(file.path);
       if (!mounted) return;
 
+      // Backend returns: { success, data: { name, path, content, size, type }, message }
+      // Try data.content first, fall back to direct content field
+      String? content;
+      final data = contentResult['data'];
+      if (data is Map<String, dynamic>) {
+        content = data['content']?.toString();
+      }
+      content ??= contentResult['content']?.toString();
+      content ??= contentResult.toString();
+
       setState(() {
-        _selectedFileContent =
-            contentResult['content']?.toString() ?? contentResult.toString();
+        _selectedFileContent = content!;
         _loadingFile = false;
       });
     } catch (e) {
@@ -234,10 +300,15 @@ class _PreprocessingPageState extends State<PreprocessingPage> {
         ),
         if (_vectorizingDone)
           ElevatedButton.icon(
-            onPressed: () => MainLayout.of(context)?.navigateTo(3),
+            onPressed: () => MainLayout.of(context)?.navigateTo(4),
             icon: const Icon(Icons.arrow_forward),
             label: const Text('Choose Test Type →'),
           ),
+        IconButton(
+          tooltip: 'Refresh file list',
+          icon: const Icon(Icons.refresh, color: AppTheme.textSecondary),
+          onPressed: _preprocessing ? null : _fetchProjectTree,
+        ),
       ],
     );
   }

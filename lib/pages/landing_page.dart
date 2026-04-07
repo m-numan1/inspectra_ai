@@ -1,9 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-import 'package:file_picker/file_picker.dart';
 import '../theme.dart';
-import '../app_state.dart';
-import 'main_layout.dart';
 
 class LandingPage extends StatefulWidget {
   const LandingPage({super.key});
@@ -99,7 +95,7 @@ class _LandingPageState extends State<LandingPage>
                     Container(
                       constraints: const BoxConstraints(maxWidth: 600),
                       child: Text(
-                        'Upload any project — Python, JavaScript, Java and more. Let AI detect bugs, fix issues, and generate tests automatically.',
+                        'Upload any project — Python, SQL. Let AI detect bugs, fix issues, and generate tests automatically.',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                           fontSize: 18,
@@ -109,37 +105,6 @@ class _LandingPageState extends State<LandingPage>
                       ),
                     ),
                     const SizedBox(height: 48),
-                    Wrap(
-                      spacing: 24,
-                      runSpacing: 24,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        _buildCTACard(
-                          title: 'Upload Local Project',
-                          icon: Icons.folder_open_outlined,
-                          color: AppTheme.primary,
-                          inputHint: 'Path: e.g. /home/project',
-                          onPressed: () async {
-                            final nav = MainLayout.of(context);
-                            final result = await FilePicker.platform
-                                .getDirectoryPath();
-                            if (result != null) {
-                              AppState.selectedUploadPath = result;
-                              nav?.navigateTo(1);
-                            }
-                          },
-                        ),
-                        _buildCTACard(
-                          title: 'Import from GitHub',
-                          icon: FontAwesomeIcons.github,
-                          color: Colors.white,
-                          inputHint: 'https://github.com/user/repo',
-                          onPressed: () {
-                            MainLayout.of(context)?.navigateTo(1);
-                          },
-                        ),
-                      ],
-                    ),
                   ],
                 ),
               );
@@ -173,11 +138,8 @@ class _LandingPageState extends State<LandingPage>
                   ),
                   const SizedBox(width: 24),
                   _buildLang('Python 🐍'),
-                  _buildLang('JavaScript / TS 🟨'),
-                  _buildLang('Java ☕'),
-                  _buildLang('C++ ⚙️'),
-                  _buildLang('Go 🐹'),
-                  _buildLang('Rust 🦀'),
+                  _buildLang('SQL 🟨'),
+
                   const SizedBox(width: 48),
                 ],
               ),
@@ -225,88 +187,6 @@ class _LandingPageState extends State<LandingPage>
                   ],
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCTACard({
-    required String title,
-    required IconData icon,
-    required Color color,
-    required String inputHint,
-    required VoidCallback onPressed,
-  }) {
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 320),
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: AppTheme.surface.withValues(alpha: 0.8),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.2),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: color, size: 28),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          TextField(
-            style: AppTheme.codeFont,
-            decoration: InputDecoration(
-              hintText: inputHint,
-              hintStyle: AppTheme.codeFont.copyWith(
-                color: AppTheme.textSecondary,
-              ),
-              filled: true,
-              fillColor: AppTheme.background,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 12,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: const BorderSide(color: AppTheme.border),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: const BorderSide(color: AppTheme.border),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: const BorderSide(color: AppTheme.primary),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: onPressed,
-              child: const Text('Start Analysis'),
             ),
           ),
         ],

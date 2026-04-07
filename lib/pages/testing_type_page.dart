@@ -121,11 +121,11 @@ class _TestingTypePageState extends State<TestingTypePage> {
   void _proceed() {
     AppState.selectedTestingType = _selected;
     if (_selected == 'static') {
-      MainLayout.of(context)?.navigateTo(5); // Static Analysis
+      MainLayout.of(context)?.navigateTo(6); // Static Analysis
     } else if (_selected == 'dynamic') {
-      MainLayout.of(context)?.navigateTo(4); // Dynamic Testing
+      MainLayout.of(context)?.navigateTo(5); // Dynamic Testing
     } else {
-      MainLayout.of(context)?.navigateTo(5); // SQL → use Static for now
+      MainLayout.of(context)?.navigateTo(6); // SQL → use Static for now
     }
   }
 

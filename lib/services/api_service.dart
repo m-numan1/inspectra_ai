@@ -52,6 +52,19 @@ class ApiService {
   static String _encode(Map<String, dynamic> body) => jsonEncode(body);
 
   // ══════════════════════════════════════════════════════════════════
+  // HEALTH CHECK
+  // ══════════════════════════════════════════════════════════════════
+
+  /// GET /
+  /// Returns { status, message, version }
+  static Future<Map<String, dynamic>> healthCheck() async {
+    final resp = await http
+        .get(Uri.parse(_baseUrl), headers: _jsonHeaders)
+        .timeout(const Duration(seconds: 5));
+    return _parse(resp);
+  }
+
+  // ══════════════════════════════════════════════════════════════════
   // FEATURE 1 — API KEY
   // ══════════════════════════════════════════════════════════════════
 
@@ -95,6 +108,9 @@ class ApiService {
   /// POST /setup/handle_github
   /// Body: { "path": path, "source": "github"|"local" }
   /// Returns: { task_id, cloned_path }
+  /// Note: This is synchronous — backend returns immediately.
+  /// For GitHub, it clones and returns cloned_path.
+  /// For local, it validates the path and returns it.
   static Future<Map<String, dynamic>> handleGithub(
     String path,
     String source,
@@ -105,18 +121,7 @@ class ApiService {
           headers: _jsonHeaders,
           body: _encode({'path': path, 'source': source}),
         )
-        .timeout(const Duration(seconds: 30));
-    return _parse(resp);
-  }
-
-  /// GET /testing/upload_status/{taskId}
-  static Future<Map<String, dynamic>> getUploadStatus(String taskId) async {
-    final resp = await http
-        .get(
-          Uri.parse('$_baseUrl/setup/preprocess-status'),
-          headers: _jsonHeaders,
-        )
-        .timeout(const Duration(seconds: 10));
+        .timeout(const Duration(seconds: 60)); // GitHub clone can take time
     return _parse(resp);
   }
 
@@ -142,7 +147,8 @@ class ApiService {
   // FEATURE 4 — FILE CONTENT VIEWER
   // ══════════════════════════════════════════════════════════════════
 
-  /// GET /setup/getFileContent?path=&lt;file_path&gt;
+  /// GET /setup/getFileContent?path={file_path}
+  /// Response: { success, data: { name, path, content, size, type }, message }
   static Future<Map<String, dynamic>> getFileContent(String path) async {
     final uri = Uri.parse(
       '$_baseUrl/setup/getFileContent',
@@ -159,6 +165,7 @@ class ApiService {
 
   /// POST /setup/env_setup
   /// Body: { venvName, venvType, installDependencies, path }
+  /// Response: { success, message, venv_path }
   static Future<Map<String, dynamic>> setupEnv({
     required String venvName,
     required String venvType,
@@ -181,7 +188,20 @@ class ApiService {
   }
 
   // ══════════════════════════════════════════════════════════════════
-  // FEATURE 6 — PROJECT PREPROCESSING
+  // FEATURE 6 — CURRENT PATH
+  // ══════════════════════════════════════════════════════════════════
+
+  /// GET /setup/current-path
+  /// Response: { success, path, message }
+  static Future<Map<String, dynamic>> getCurrentPath() async {
+    final resp = await http
+        .get(Uri.parse('$_baseUrl/setup/current-path'), headers: _jsonHeaders)
+        .timeout(const Duration(seconds: 10));
+    return _parse(resp);
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // FEATURE 7 — PROJECT PREPROCESSING
   // ══════════════════════════════════════════════════════════════════
 
   /// POST /setup/preprocess-project
@@ -199,6 +219,7 @@ class ApiService {
   }
 
   /// GET /setup/preprocess-status
+  /// Response: { status: pending|processing|completed|failed, message, progress, path }
   static Future<Map<String, dynamic>> getPreprocessStatus() async {
     final resp = await http
         .get(
@@ -214,6 +235,7 @@ class ApiService {
   // ══════════════════════════════════════════════════════════════════
 
   /// POST /testing/dynamic-testing
+  /// Body: { project_run_command, venv_type, venv_name, project_path }
   static Future<Map<String, dynamic>> startDynamicTesting({
     required String projectRunCommand,
     required String venvType,
@@ -236,6 +258,8 @@ class ApiService {
   }
 
   /// GET /testing/dynamic-testing/status
+  /// Response: { status, current_agent, message, updated_at,
+  ///             current_error, last_error, error_count, recent_errors, all_errors }
   static Future<Map<String, dynamic>> getDynamicTestingStatus() async {
     final resp = await http
         .get(
@@ -250,22 +274,52 @@ class ApiService {
   // FEATURE 9 — STATIC TESTING
   // ══════════════════════════════════════════════════════════════════
 
-  /// GET /testing/static-testing
+  /// POST /static-analysis/analyze-path
+  /// Body: { "project_path": path }
+  /// Response: { success, message, data: { type, status, timestamp, results[] } }
+  /// Each result: { file_path, issue_type, description, before_code, after_code, line_number, confidence }
   static Future<Map<String, dynamic>> getStaticTestingResults(
     String path,
   ) async {
-    final uri = Uri.parse(
-      '$_baseUrl/testing/static-testing',
-    ).replace(queryParameters: {'project_path': path});
     final resp = await http
-        .get(uri, headers: _jsonHeaders)
-        .timeout(const Duration(minutes: 5));
+        .post(
+          Uri.parse('$_baseUrl/static-analysis/analyze-path'),
+          headers: _jsonHeaders,
+          body: _encode({'project_path': path}),
+        )
+        .timeout(const Duration(minutes: 10));
+    return _parse(resp);
+  }
+
+  /// GET /static-analysis/workflow-status
+  /// Response: { current_agent, current_file, ... }
+  /// Poll this during static analysis to show real-time progress.
+  static Future<Map<String, dynamic>> getStaticWorkflowStatus() async {
+    final resp = await http
+        .get(
+          Uri.parse('$_baseUrl/static-analysis/workflow-status'),
+          headers: _jsonHeaders,
+        )
+        .timeout(const Duration(seconds: 8));
     return _parse(resp);
   }
 
   // ══════════════════════════════════════════════════════════════════
   // FEATURE 10 — SQL OPTIMIZATION
   // ══════════════════════════════════════════════════════════════════
+
+  /// POST /testing/sql-optimization
+  /// Response: { success, message, data: { type, status, timestamp, results } }
+  static Future<Map<String, dynamic>> runSqlOptimization() async {
+    final resp = await http
+        .post(
+          Uri.parse('$_baseUrl/testing/sql-optimization'),
+          headers: _jsonHeaders,
+          body: _encode({}),
+        )
+        .timeout(const Duration(minutes: 5));
+    return _parse(resp);
+  }
 
   // ══════════════════════════════════════════════════════════════════
   // FEATURE 11 — REPORT DOWNLOAD
